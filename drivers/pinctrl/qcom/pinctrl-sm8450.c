@@ -1658,13 +1658,45 @@ static const struct msm_pinctrl_soc_data sm8450_tlmm = {
 	.egpio_func = 9,
 };
 
+/*
+ * Diwali (SM7450) has 170 regular GPIOs.  The vendor pin controller also
+ * exposes UFS_RESET as line 170 and the SDC2 pins as 171-173, but those
+ * are special-function pins, not part of the mainline gpiochip.  Keep the
+ * gpiochip at 170 lines so registration never reads the special register
+ * windows (or the XPU-protected pins listed in the board DT).
+ */
+static const struct msm_pinctrl_soc_data diwali_tlmm = {
+	.pins = sm8450_pins,
+	.npins = ARRAY_SIZE(sm8450_pins),
+	.functions = sm8450_functions,
+	.nfunctions = ARRAY_SIZE(sm8450_functions),
+	.groups = sm8450_groups,
+	.ngroups = ARRAY_SIZE(sm8450_groups),
+	.ngpios = 170,
+	.wakeirq_map = sm8450_pdc_map,
+	.nwakeirq_map = ARRAY_SIZE(sm8450_pdc_map),
+	.egpio_func = 9,
+};
+
 static int sm8450_tlmm_probe(struct platform_device *pdev)
 {
-	return msm_pinctrl_probe(pdev, &sm8450_tlmm);
+	const struct msm_pinctrl_soc_data *soc = &sm8450_tlmm;
+
+	if (of_device_is_compatible(pdev->dev.of_node, "qcom,diwali-pinctrl"))
+		soc = &diwali_tlmm;
+
+	return msm_pinctrl_probe(pdev, soc);
 }
 
 static const struct of_device_id sm8450_tlmm_of_match[] = {
 	{ .compatible = "qcom,sm8450-tlmm", },
+	/*
+	 * Diwali TLMM uses the same register layout as SM8450, but its
+	 * register window starts at 0xf100000.  The full Diwali function
+	 * table still needs to be ported; the GPIO/pinconf subset used by
+	 * the display and touch bring-up is identical.
+	 */
+	{ .compatible = "qcom,diwali-pinctrl", },
 	{ },
 };
 MODULE_DEVICE_TABLE(of, sm8450_tlmm_of_match);
