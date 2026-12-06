@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * Samsung Galaxy M55 5G (SM-E556B / m55xq)
+ * Qualcomm SM7450-AB (Diwali / Snapdragon 7 Gen 1)
+ *
+ * Minimal bring-up DTB: memory, PSCI, GICv3, arch timer and UART5.
+ * This is not a complete board description yet.
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+#include <dt-bindings/spmi/spmi.h>
+
+#include "sm7450.dtsi"
+
+/ {
+	model = "Samsung M55XQ PROJECT";
+	compatible = "samsung,m55xq", "qcom,sm7450";
+
+	/*
+	 * Downstream Samsung bootloader match values, taken from the live
+	 * M55XQ device tree.  Mainline ignores these; they allow ABL to
+	 * select this DTB from the base-DTB section of the boot/recovery image.
+	 *
+	 * ABL only looks at the first qcom,msm-id and the first qcom,board-id
+	 * pair.  The live device reports board-id 0x1000b / subtype 0 (the
+	 * "board-id,00,default" DTBO entry), so use exactly those values.
+	 */
+	qcom,msm-id = <0x1fa 0x10000>;
+	qcom,board-id = <0x0001000b 0x0>;
+
+	aliases {
+		serial0 = &uart5;
+	};
+
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		/*
+		 * Required for the simple-framebuffer child: without an
+		 * (empty) ranges property, of_translate_address() treats
+		 * /chosen as a non-translatable boundary and returns
+		 * OF_BAD_ADDR, so of_address_to_resource() fails with
+		 * -EINVAL and the simplefb platform device cannot probe.
+		 * The stock DTB also has an empty ranges here.
+		 */
+		ranges;
+		stdout-path = "serial0:115200n8";
+		/*
+		 * earlycon is the reliable console until the Diwali GCC and
+		 * interconnect drivers exist.  The bootloader may replace or
+		 * append to this command line; keep "earlycon" in the final
+		 * boot image cmdline as well.
+		 *
+		 * linux,initrd-start/end are omitted on purpose: the
+		 * bootloader should patch them, or use a built-in initramfs.
+		 */
+		bootargs = "earlycon console=ttyMSM0,115200n8 console=tty0 loglevel=7 log_buf_len=4M panic=10 consoleblank=0";
+
+		/*
+		 * ABL leaves the panel scanning its continuous-splash buffer
+		 * at 0xb8000000 (confirmed by the downstream kernel log:
+		 * "release splash buffer: addr: b8000000, size: 2b00000").
+		 * Register the whole splash buffer as a simple framebuffer
+		 * so fbcon can draw on the panel even though mainline has no
+		 * SM7450 display driver.
+		 *
+		 * The live MDP scanout register reports stride 4320, i.e.
+		 * 1080 pixels * 4 bytes, with no line alignment padding.
+		 * Earlier DTBs advertised 4352 and the resulting skewed
+		 * image did not match the scanout.  White-on-black text does
+		 * not depend on the red/blue channel order.
+		 *
+		 * The console uses the stock 8x16 kernel font at the full
+		 * 1080x2400 panel resolution, with fbcon's default scrolling.
+		 */
+		framebuffer@b8000000 {
+			compatible = "simple-framebuffer";
+			reg = <0x0 0xb8000000 0x0 0x2b00000>;
+			width = <1080>;
+			height = <2400>;
+			stride = <4320>;
+			format = "a8b8g8r8";
+		};
+	};
+
+	memory {
+		device_type = "memory";
+		/*
+		 * The bootloader replaces this reg with the real RAM
+		 * partitions from the UEFI memory map, so the value below is
+		 * only a placeholder.  Keep the node named exactly "memory":
+		 * ABL's UpdateDeviceTree() does FdtPathOffset(fdt, "/memory")
+		 * and treats a lookup failure as fatal.
+		 */
+		reg = <0x0 0x80000000 0x0 0x68e00000>;
+	};
+
+	/*
+	 * Display bring-up placeholder rails.
+	 *
+	 * The bootloader leaves the real PMIC LDOs on for the splash screen;
+	 * these fixed always-on regulators let the panel/DSI drivers probe
+	 * without touching the PMICs.  Replace them with the actual PM8350C
+	 * L12C/L13C and PM7325 L16B RPMh regulator nodes once display is up.
+	 */
+	vreg_panel_vddio: regulator-panel-vddio {
+		compatible = "regulator-fixed";
+		regulator-name = "panel-vddio";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	vreg_panel_dvdd: regulator-panel-dvdd {
+		compatible = "regulator-fixed";
+		regulator-name = "panel-dvdd";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	vreg_panel_vci: regulator-panel-vci {
+		compatible = "regulator-fixed";
+		regulator-name = "panel-vci";
+		regulator-min-microvolt = <3070000>;
+		regulator-max-microvolt = <3070000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	vreg_dsi_vdda: regulator-dsi-vdda {
+		compatible = "regulator-fixed";
+		regulator-name = "dsi-vdda";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	vreg_dsi_refgen: regulator-dsi-refgen {
+		compatible = "regulator-fixed";
+		regulator-name = "dsi-refgen";
+		regulator-min-microvolt = <900000>;
+		regulator-max-microvolt = <900000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	vreg_dsi_phy_vdds: regulator-dsi-phy-vdds {
+		compatible = "regulator-fixed";
+		regulator-name = "dsi-phy-vdds";
+		regulator-min-microvolt = <900000>;
+		regulator-max-microvolt = <900000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		#include "m55xq-reserved-memory.dtsi"
+	};
+};
+
+/*
+ * PM7250B PMIC at SPMI SID 8.
+ *
+ * Only the USB VBUS output is described here, because it is the one PMIC
+ * block needed to power a USB device in host mode.  The charger, fuel gauge,
+ * ADC and thermal blocks are deliberately left out: mainline has no Diwali
+ * charger integration yet and an unimplemented subnode would only add
+ * interrupt and regulator dependencies.
+ *
+ * regulator-always-on lets the core switch VBUS on when the driver probes,
+ * without a Type-C role-switch consumer.  The Type-C CC/orientation handling
+ * is a separate follow-up; this is enough for a passive OTG adapter plus a
+ * bus-powered flash drive.
+ */
+&spmi_bus {
+	pm7250b: pmic@8 {
+		compatible = "qcom,pm7250b", "qcom,spmi-pmic";
+		reg = <0x8 SPMI_USID>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		pm7250b_vbus: usb-vbus-regulator@1100 {
+			compatible = "qcom,pm7250b-vbus-reg",
+				     "qcom,pm8150b-vbus-reg";
+			reg = <0x1100>;
+			/*
+			 * This is a fixed 5 V output with no voltage
+			 * selector: the driver only exposes enable and
+			 * current-limit ops.  Do not add
+			 * regulator-min/max-microvolt, because the core
+			 * would try to read back the voltage and fail the
+			 * registration.
+			 */
+			regulator-min-microamp = <500000>;
+			regulator-max-microamp = <3000000>;
+			regulator-always-on;
+			status = "okay";
+		};
+	};
+};
+
+/*
+ * USB HS PHY rails.
+ *
+ * Downstream wires the PHY as:
+ *   vdd      -> PM8350C L10, 0.88 V  (mainline name: vdda-pll)
+ *   vdda18   -> PM8350C L1,  1.8 V
+ *   vdda33   -> PM7325  L2,  3.07 V
+ *
+ * They are RPMh-managed LDOs, so describe just those three resources.  The
+ * bootloader may leave them on, but the PHY must not depend on that: mark
+ * them always-on so they are enabled as soon as the RPMh regulator driver
+ * probes, before the DWC3 wrapper starts the core.
+ */
+&apps_rsc {
+	regulators-0 {
+		compatible = "qcom,pm7325-rpmh-regulators";
+		qcom,pmic-id = "b";
+
+		vreg_l2b_3p07: ldo2 {
+			regulator-name = "vreg_l2b_3p07";
+			regulator-min-microvolt = <3072000>;
+			regulator-max-microvolt = <3072000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-always-on;
+		};
+
+		/*
+		 * UFS PHY PLL rail.  Downstream Diwali uses PM7325 LDO6 at
+		 * 1.2 V for vdda-pll.
+		 */
+		vreg_l6b_1p2: ldo6 {
+			regulator-name = "vreg_l6b_1p2";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-always-on;
+		};
+
+		/*
+		 * UFS device VCC.  Samsung's overlay only points at LDO7 and
+		 * lets the bootloader pick the voltage, so keep the existing
+		 * RPMh setting instead of forcing a new one.
+		 */
+		vreg_l7b_ufs: ldo7 {
+			regulator-name = "vreg_l7b_ufs";
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-always-on;
+		};
+
+		/* UFS VCCQ and the controller's vdd-hba rail, 1.2 V. */
+		vreg_l9b_1p2: ldo9 {
+			regulator-name = "vreg_l9b_1p2";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-always-on;
+		};
+
+		/* UFS VCCQ2, 1.8 V. */
+		vreg_l19b_1p8: ldo19 {
+			regulator-name = "vreg_l19b_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-always-on;
+		};
+	};
+
+	regulators-1 {
+		compatible = "qcom,pm8350c-rpmh-regulators";
+		qcom,pmic-id = "c";
+
+		vreg_l1c_1p8: ldo1 {
+			regulator-name = "vreg_l1c_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-always-on;
+		};
+
+		vreg_l10c_0p88: ldo10 {
+			regulator-name = "vreg_l10c_0p88";
+			regulator-min-microvolt = <880000>;
+			regulator-max-microvolt = <880000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-always-on;
+		};
+	};
+};
+
+&usb_1_hsphy {
+	vdda-pll-supply = <&vreg_l10c_0p88>;
+	vdda18-supply = <&vreg_l1c_1p8>;
+	vdda33-supply = <&vreg_l2b_3p07>;
+
+	/*
+	 * Samsung's overlay writes these raw PHY parameter overrides for
+	 * usb2_phy0.  The format is <value offset>; the mainline driver
+	 * applies them after its named tuning writes.
+	 */
+	qcom,param-override-seq = <0xa6 0x6c 0x0f 0x70
+				   0x16 0x74 0x03 0x78>;
+};
+
+&usb_1 {
+	/*
+	 * Downstream Diwali enables these DWC3 quirks for the same
+	 * controller.  They cannot fix a core that is stuck in reset, but
+	 * they are needed for reliable host operation once the core starts.
+	 */
+	snps,has-lpm-erratum;
+	snps,hird-threshold = /bits/ 8 <0x00>;
+	snps,is-utmi-l1-suspend;
+	snps,usb2-lpm-disable;
+	snps,usb2-gadget-lpm-disable;
+	snps,dis-u1-entry-quirk;
+	snps,dis-u2-entry-quirk;
+	snps,dis_u3_susphy_quirk;
+	snps,disable-clk-gating;
+	tx-fifo-resize;
+};
+
+/*
+ * Samsung's stock overlay marks GPIOs 44-47 and 56-59 as reserved.
+ * Their TLMM registers are protected by the secure monitor / XPU, so
+ * reading them during gpiochip registration faults the kernel.  The
+ * vendor pinctrl driver consumes qcom,gpios-reserved; mainline needs
+ * the same list to build its valid-GPIO mask.
+ */
+&tlmm {
+	qcom,gpios-reserved = <44 45 46 47 56 57 58 59>;
+};
+
+/*
+ * UFS PHY rails: vdda-phy is the shared 0.88 V PM8350C LDO10 that also
+ * feeds the USB HS PHY, vdda-pll is PM7325 LDO6 at 1.2 V.  Both are
+ * always-on, so the QMP PHY can start even if the bootloader left the
+ * rails in a low-power state.
+ */
+&ufs_mem_phy {
+	vdda-phy-supply = <&vreg_l10c_0p88>;
+	vdda-pll-supply = <&vreg_l6b_1p2>;
+	status = "okay";
+};
+
+/*
+ * UFS device rails.  vcc stays at the bootloader-selected voltage; vccq
+ * and vccq2 are the values from Samsung's downstream overlay.
+ */
+&ufs_mem_hc {
+	vcc-supply = <&vreg_l7b_ufs>;
+	vccq-supply = <&vreg_l9b_1p2>;
+	vccq2-supply = <&vreg_l19b_1p8>;
+	vdd-hba-supply = <&vreg_l9b_1p2>;
+	status = "okay";
+};
+
+&mdss_dsi0 {
+	vdda-supply = <&vreg_dsi_vdda>;
+	refgen-supply = <&vreg_dsi_refgen>;
+};
+
+&mdss_dsi0_phy {
+	status = "okay";
+};
