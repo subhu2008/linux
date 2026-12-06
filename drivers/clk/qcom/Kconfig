@@ -1653,6 +1653,16 @@ config SM_DISPCC_MILOS
 	  Say Y if you want to support display devices and functionality such as
 	  splash screen.
 
+config SM_DISPCC_7450
+	tristate "SM7450 Display Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	default m if ARCH_QCOM
+	help
+	  Support for the display clock controller on Qualcomm Technologies, Inc
+	  SM7450 (Diwali) devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
 config SM_DISPCC_8450
 	tristate "SM8450 Display Clock Controller"
 	depends on ARM64 || COMPILE_TEST
@@ -1786,6 +1796,19 @@ config SM_GCC_8350
 	  Support for the global clock controller on SM8350 devices.
 	  Say Y if you want to use peripheral devices such as UART,
 	  SPI, I2C, USB, SD/UFS, PCIe etc.
+
+config QCOM_GCC_DIWALI_USB
+	tristate "Diwali USB/UFS Global Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	select QCOM_GDSC
+	default ARCH_QCOM
+	help
+	  Support for the USB and UFS clocks, resets and power domains in
+	  the Diwali (SM7450) global clock controller.  This is a minimal
+	  driver for USB/UFS bring-up, not a complete Diwali GCC driver.
+
+	  Say Y if you want to use the DWC3 USB controller or the UFS
+	  controller on SM7450.
 
 config SM_GCC_8450
 	tristate "SM8450 Global Clock Controller"
