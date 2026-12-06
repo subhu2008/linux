@@ -614,7 +614,7 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	struct dwc3_qcom	*qcom;
 	struct resource		res;
 	struct resource		*r;
-	int			ret;
+	int			ret, i;
 	bool			ignore_pipe_clk;
 	bool			wakeup_source;
 
@@ -653,6 +653,10 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	if (ret < 0)
 		return ret;
 
+	for (i = 0; i < qcom->num_clocks; i++)
+		dev_info(dev, "USBDBG clk %s=%lu\n", qcom->clks[i].id,
+			 clk_get_rate(qcom->clks[i].clk));
+
 	r = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	if (!r) {
 		ret = -EINVAL;
@@ -668,6 +672,9 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 		goto clk_disable;
 	}
 
+	dev_info(dev, "USBDBG qscratch general_cfg before=%08x\n",
+		 readl(qcom->qscratch_base + QSCRATCH_GENERAL_CFG));
+
 	ret = dwc3_qcom_setup_irq(qcom, pdev);
 	if (ret) {
 		dev_err(dev, "failed to setup IRQs, err=%d\n", ret);
@@ -682,6 +689,10 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 				"qcom,select-utmi-as-pipe-clk");
 	if (ignore_pipe_clk)
 		dwc3_qcom_select_utmi_clk(qcom);
+
+	dev_info(dev, "USBDBG qscratch general_cfg after=%08x utmi=%d\n",
+		 readl(qcom->qscratch_base + QSCRATCH_GENERAL_CFG),
+		 ignore_pipe_clk);
 
 	qcom->mode = usb_get_dr_mode(dev);
 

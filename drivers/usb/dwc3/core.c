@@ -319,6 +319,23 @@ u32 dwc3_core_fifo_space(struct dwc3_ep *dep, u8 type)
  * dwc3_core_soft_reset - Issues core soft reset and PHY reset
  * @dwc: pointer to our context structure
  */
+static void dwc3_core_dump_regs(struct dwc3 *dwc, const char *tag)
+{
+	dev_err(dwc->dev,
+		"USBDBG %s: rev=%08x vtype=%08x GCTL=%08x DCTL=%08x DSTS=%08x DCFG=%08x GUSB2PHYCFG0=%08x GUSB3PIPECTL0=%08x GHWPARAMS0=%08x GHWPARAMS1=%08x GHWPARAMS2=%08x GHWPARAMS3=%08x\n",
+		tag, dwc->revision, dwc->version_type,
+		dwc3_readl(dwc, DWC3_GCTL),
+		dwc3_readl(dwc, DWC3_DCTL),
+		dwc3_readl(dwc, DWC3_DSTS),
+		dwc3_readl(dwc, DWC3_DCFG),
+		dwc3_readl(dwc, DWC3_GUSB2PHYCFG(0)),
+		dwc3_readl(dwc, DWC3_GUSB3PIPECTL(0)),
+		dwc3_readl(dwc, DWC3_GHWPARAMS0),
+		dwc3_readl(dwc, DWC3_GHWPARAMS1),
+		dwc3_readl(dwc, DWC3_GHWPARAMS2),
+		dwc3_readl(dwc, DWC3_GHWPARAMS3));
+}
+
 int dwc3_core_soft_reset(struct dwc3 *dwc)
 {
 	u32		reg;
@@ -357,6 +374,7 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 			udelay(1);
 	} while (--retries);
 
+	dwc3_core_dump_regs(dwc, "softreset-fail");
 	dev_warn(dwc->dev, "DWC3 controller soft reset failed.\n");
 	return -ETIMEDOUT;
 
@@ -1079,6 +1097,10 @@ static void dwc3_core_setup_global_control(struct dwc3 *dwc)
 	 */
 	if (power_opt != DWC3_GHWPARAMS1_EN_PWROPT_NO &&
 	    hw_mode != DWC3_GHWPARAMS0_MODE_GADGET && DWC3_VER_IS(DWC31, 200A))
+		reg |= DWC3_GCTL_DSBLCLKGTNG;
+
+	/* Some Qualcomm wrappers require clock gating to stay disabled. */
+	if (dwc->disable_clk_gating)
 		reg |= DWC3_GCTL_DSBLCLKGTNG;
 
 	/* check if current dwc3 is on simulation board */
@@ -1838,6 +1860,8 @@ static void dwc3_get_properties(struct dwc3 *dwc)
 				"snps,dis-u1-entry-quirk");
 	dwc->dis_u2_entry_quirk = device_property_read_bool(dev,
 				"snps,dis-u2-entry-quirk");
+	dwc->disable_clk_gating = device_property_read_bool(dev,
+				"snps,disable-clk-gating");
 	dwc->dis_rxdet_inp3_quirk = device_property_read_bool(dev,
 				"snps,dis_rxdet_inp3_quirk");
 	dwc->dis_u2_freeclk_exists_quirk = device_property_read_bool(dev,

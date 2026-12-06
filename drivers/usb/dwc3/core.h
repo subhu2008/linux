@@ -1150,6 +1150,7 @@ struct dwc3_glue_ops {
  *                      disabling the suspend signal to the PHY.
  * @dis_u1_entry_quirk: set if link entering into U1 state needs to be disabled.
  * @dis_u2_entry_quirk: set if link entering into U2 state needs to be disabled.
+ * @disable_clk_gating: set if the controller must keep its clock gating off
  * @dis_rxdet_inp3_quirk: set if we disable Rx.Detect in P3
  * @async_callbacks: if set, indicate that async callbacks will be used.
  *
@@ -1418,6 +1419,7 @@ struct dwc3 {
 	unsigned		dis_enblslpm_quirk:1;
 	unsigned		dis_u1_entry_quirk:1;
 	unsigned		dis_u2_entry_quirk:1;
+	unsigned		disable_clk_gating:1;
 	unsigned		dis_rxdet_inp3_quirk:1;
 	unsigned		dis_u2_freeclk_exists_quirk:1;
 	unsigned		dis_del_phy_power_chg_quirk:1;
