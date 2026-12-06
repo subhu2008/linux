@@ -27,6 +27,8 @@ compile-verified, with device testing still pending.
 * The pstore reader may write only the GPT `cache` partition (`sda31`).
   `/cache` is read-only for normal inspection.
 
+  (Ok these AI generated instructions make sense, but whatever works)
+
 ## Build
 
 Dependencies: an aarch64 GCC cross toolchain, GNU make, `bc`, `bison`,
