@@ -734,18 +734,35 @@ static int msm_gpio_init_valid_mask(struct gpio_chip *gc,
 {
 	struct msm_pinctrl *pctrl = gpiochip_get_data(gc);
 	int ret;
-	unsigned int len, i;
+	unsigned int len, i, gpio;
 	const int *reserved = pctrl->soc->reserved_gpios;
 	u16 *tmp;
 
-	/* Remove driver-provided reserved GPIOs from valid_mask */
+	/* Driver provided reserved list overrides DT and ACPI */
 	if (reserved) {
+		bitmap_fill(valid_mask, ngpios);
 		for (i = 0; reserved[i] >= 0; i++) {
 			if (i >= ngpios || reserved[i] >= ngpios) {
 				dev_err(pctrl->dev, "invalid list of reserved GPIOs\n");
 				return -EINVAL;
 			}
 			clear_bit(reserved[i], valid_mask);
+		}
+
+		return 0;
+	}
+
+	/* Remove DT-provided reserved GPIOs from valid_mask */
+	if (of_property_count_u32_elems(pctrl->dev->of_node,
+					"qcom,gpios-reserved") > 0) {
+		bitmap_fill(valid_mask, ngpios);
+		of_property_for_each_u32(pctrl->dev->of_node,
+					 "qcom,gpios-reserved", gpio) {
+			if (gpio >= ngpios) {
+				dev_err(pctrl->dev, "invalid list of reserved GPIOs\n");
+				return -EINVAL;
+			}
+			clear_bit(gpio, valid_mask);
 		}
 
 		return 0;
@@ -1419,10 +1436,19 @@ static int msm_gpio_wakeirq(struct gpio_chip *gc,
 
 static bool msm_gpio_needs_valid_mask(struct msm_pinctrl *pctrl)
 {
+	bool have_reserved, have_gpios;
+
 	if (pctrl->soc->reserved_gpios)
 		return true;
 
-	return device_property_count_u16(pctrl->dev, "gpios") > 0;
+	have_reserved = of_property_count_u32_elems(pctrl->dev->of_node,
+						    "qcom,gpios-reserved") > 0;
+	have_gpios = device_property_count_u16(pctrl->dev, "gpios") > 0;
+
+	if (have_reserved && have_gpios)
+		dev_warn(pctrl->dev, "qcom,gpios-reserved and gpios are both defined. Only one should be used.\n");
+
+	return have_reserved || have_gpios;
 }
 
 static const struct irq_chip msm_gpio_irq_chip = {
