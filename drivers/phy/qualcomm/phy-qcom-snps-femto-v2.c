@@ -121,6 +121,8 @@ struct phy_override_seq {
  * @phy_initialized: if PHY has been initialized correctly
  * @mode: contains the current mode the PHY is in
  * @update_seq_cfg: tuning parameters for phy init
+ * @param_override_seq: raw value/offset pairs written during init
+ * @param_override_seq_cnt: number of entries in @param_override_seq
  */
 struct qcom_snps_hsphy {
 	struct device *dev;
@@ -136,6 +138,8 @@ struct qcom_snps_hsphy {
 	bool phy_initialized;
 	enum phy_mode mode;
 	struct phy_override_seq update_seq_cfg[NUM_HSPHY_TUNING_PARAMS];
+	u32 *param_override_seq;
+	int param_override_seq_cnt;
 };
 
 static int qcom_snps_hsphy_clk_init(struct qcom_snps_hsphy *hsphy)
@@ -441,6 +445,17 @@ static int qcom_snps_hsphy_init(struct phy *phy)
 					hsphy->update_seq_cfg[i].value);
 	}
 
+	/*
+	 * The raw sequence is a list of <value offset> pairs.  Unlike the
+	 * named tuning properties above it writes the full register, so apply
+	 * it last and let it have the final say on the override registers.
+	 */
+	for (i = 0; i < hsphy->param_override_seq_cnt; i += 2) {
+		writel_relaxed(hsphy->param_override_seq[i],
+			       hsphy->base + hsphy->param_override_seq[i + 1]);
+		readl_relaxed(hsphy->base + hsphy->param_override_seq[i + 1]);
+	}
+
 	qcom_snps_hsphy_write_mask(hsphy->base,
 					USB2_PHY_USB_PHY_HS_PHY_CTRL_COMMON2,
 					VREGBYPASS, VREGBYPASS);
@@ -463,6 +478,32 @@ static int qcom_snps_hsphy_init(struct phy *phy)
 
 	qcom_snps_hsphy_write_mask(hsphy->base, USB2_PHY_USB_PHY_CFG0,
 					UTMI_PHY_CMN_CTRL_OVERRIDE_EN, 0);
+
+	/* Temporary bring-up diagnostics: the panel report greps USBDBG. */
+	dev_info(&phy->dev,
+		 "USBDBG phy init: ref=%lu cfg_ahb=%lu ovr=%d regs %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
+		 clk_get_rate(hsphy->clks[1].clk),
+		 hsphy->clks[0].clk ? clk_get_rate(hsphy->clks[0].clk) : 0UL,
+		 hsphy->param_override_seq_cnt,
+		 readl_relaxed(hsphy->base + USB2_PHY_USB_PHY_HS_PHY_CTRL_COMMON0),
+		 readl_relaxed(hsphy->base + USB2_PHY_USB_PHY_HS_PHY_CTRL_COMMON1),
+		 readl_relaxed(hsphy->base + USB2_PHY_USB_PHY_HS_PHY_CTRL_COMMON2),
+		 readl_relaxed(hsphy->base + USB2_PHY_USB_PHY_HS_PHY_CTRL1),
+		 readl_relaxed(hsphy->base + USB2_PHY_USB_PHY_HS_PHY_OVERRIDE_X0),
+		 readl_relaxed(hsphy->base + USB2_PHY_USB_PHY_HS_PHY_OVERRIDE_X1),
+		 readl_relaxed(hsphy->base + USB2_PHY_USB_PHY_HS_PHY_OVERRIDE_X2),
+		 readl_relaxed(hsphy->base + USB2_PHY_USB_PHY_HS_PHY_OVERRIDE_X3),
+		 readl_relaxed(hsphy->base + USB2_PHY_USB_PHY_CFG0),
+		 readl_relaxed(hsphy->base + USB2_PHY_USB_PHY_REFCLK_CTRL),
+		 readl_relaxed(hsphy->base + 0x0b4));
+	dev_info(&phy->dev,
+		 "USBDBG phy vregs: vdda-pll=%d/%d vdda33=%d/%d vdda18=%d/%d uV/en\n",
+		 regulator_get_voltage(hsphy->vregs[0].consumer),
+		 regulator_is_enabled(hsphy->vregs[0].consumer),
+		 regulator_get_voltage(hsphy->vregs[1].consumer),
+		 regulator_is_enabled(hsphy->vregs[1].consumer),
+		 regulator_get_voltage(hsphy->vregs[2].consumer),
+		 regulator_is_enabled(hsphy->vregs[2].consumer));
 
 	hsphy->phy_initialized = true;
 
@@ -561,6 +602,40 @@ static void qcom_snps_hsphy_read_override_param_seq(struct device *dev)
 	}
 }
 
+static int qcom_snps_hsphy_read_raw_override_seq(struct qcom_snps_hsphy *hsphy)
+{
+	struct device *dev = hsphy->dev;
+	int cnt, ret;
+
+	cnt = of_property_count_elems_of_size(dev->of_node,
+					      "qcom,param-override-seq",
+					      sizeof(u32));
+	if (cnt <= 0)
+		return 0;
+
+	if (cnt % 2)
+		return dev_err_probe(dev, -EINVAL,
+				     "invalid qcom,param-override-seq length %d\n",
+				     cnt);
+
+	hsphy->param_override_seq = devm_kcalloc(dev, cnt,
+						 sizeof(*hsphy->param_override_seq),
+						 GFP_KERNEL);
+	if (!hsphy->param_override_seq)
+		return -ENOMEM;
+
+	ret = of_property_read_u32_array(dev->of_node,
+					 "qcom,param-override-seq",
+					 hsphy->param_override_seq, cnt);
+	if (ret)
+		return dev_err_probe(dev, ret,
+				     "failed to read qcom,param-override-seq\n");
+
+	hsphy->param_override_seq_cnt = cnt;
+
+	return 0;
+}
+
 static int qcom_snps_hsphy_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -584,7 +659,7 @@ static int qcom_snps_hsphy_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to initialize clocks\n");
 
-	hsphy->phy_reset = devm_reset_control_get_exclusive(&pdev->dev, NULL);
+	hsphy->phy_reset = devm_reset_control_get_optional_exclusive(&pdev->dev, NULL);
 	if (IS_ERR(hsphy->phy_reset)) {
 		dev_err(dev, "failed to get phy core reset\n");
 		return PTR_ERR(hsphy->phy_reset);
@@ -629,6 +704,15 @@ static int qcom_snps_hsphy_probe(struct platform_device *pdev)
 	dev_set_drvdata(dev, hsphy);
 	phy_set_drvdata(generic_phy, hsphy);
 	qcom_snps_hsphy_read_override_param_seq(dev);
+
+	ret = qcom_snps_hsphy_read_raw_override_seq(hsphy);
+	if (ret) {
+		pm_runtime_put_noidle(dev);
+		return ret;
+	}
+
+	dev_info(dev, "USBDBG raw param overrides: %d entries\n",
+		 hsphy->param_override_seq_cnt);
 
 	phy_provider = devm_of_phy_provider_register(dev, of_phy_simple_xlate);
 	if (IS_ERR(phy_provider)) {
