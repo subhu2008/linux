@@ -2424,6 +2424,13 @@ static const struct of_device_id qmp_ufs_of_match_table[] = {
 		.compatible = "qcom,sm8450-qmp-ufs-phy",
 		.data = &sm8450_ufsphy_cfg,
 	}, {
+		/*
+		 * SM7450 (Diwali) carries the same QMP UFS PHY as SM8450
+		 * (Waipio); the downstream DTB calls it qmp-v4-diwali.
+		 */
+		.compatible = "qcom,ufs-phy-qmp-v4-diwali",
+		.data = &sm8450_ufsphy_cfg,
+	}, {
 		.compatible = "qcom,sm8475-qmp-ufs-phy",
 		.data = &sm8475_ufsphy_cfg,
 	}, {
