@@ -54,8 +54,10 @@
 			no-map;
 		};
 
-		smem@80900000 {
+		smem: smem@80900000 {
+			compatible = "qcom,smem";
 			reg = <0x0 0x80900000 0x0 0x200000>;
+			hwlocks = <&tcsr_mutex 3>;
 			no-map;
 		};
 
